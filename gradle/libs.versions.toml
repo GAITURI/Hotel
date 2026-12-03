@@ -37,7 +37,7 @@ material3 = "1.2.0"
 okhttp = "4.11.0"
 pageindicatorview = "1.0.3"
 retrofit = "2.9.0"
-
+room = "2.7.1"
 roomCompiler = "2.7.1"
 runner = "1.6.2"
 carUiLib = "2.6.0"
@@ -118,3 +118,4 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 google-gms-google-services = { id = "com.google.gms.google-services", version.ref = "googleGmsGoogleServices" }
 kotlin-parcelize={id= "kotlin-parcelize"}
 kotlin-kapt = { id = "org.jetbrains.kotlin.kapt", version.ref = "kotlin" }
+room = { id = "androidx.room", version.ref= "room" }

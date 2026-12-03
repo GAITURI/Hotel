@@ -1,28 +1,32 @@
 package com.example.hotel.utils
 
 import android.content.Context
-import androidx.room.Room
-import com.example.hotel.repositories.BurgerRepository
 import com.example.hotel.data.local.HotelOfflineDatabase
+import com.example.hotel.repositories.BurgerRepository
 import utils.RetrofitInstance
 
 object HotelContainer {
-    lateinit var database: HotelOfflineDatabase
-        private set
-    lateinit var repository: BurgerRepository
-        private set
 
-    @Synchronized
-    fun initialize(context: Context) {
-        if (::database.isInitialized) return
-        database = Room.databaseBuilder(
-            context.applicationContext,
-            HotelOfflineDatabase::class.java,
-            "hotel_offline.db"
-        ).build()
-        repository = BurgerRepository(
-            api = RetrofitInstance.api,
-            dao = database.burgerDao()
-        )
+    @Volatile
+    private var instance: BurgerRepository? = null
+
+    fun getRepository(context: Context): BurgerRepository {
+
+        return instance ?: synchronized(this) {
+
+            instance ?: run {
+
+                val database = HotelOfflineDatabase.getDatabase(
+                    context.applicationContext
+                )
+
+                BurgerRepository(
+                    api = RetrofitInstance.api,
+                    dao = database.burgerDao()
+                ).also {
+                    instance = it
+                }
+            }
+        }
     }
 }

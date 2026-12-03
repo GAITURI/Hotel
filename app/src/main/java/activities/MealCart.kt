@@ -76,8 +76,7 @@ class MealCart :AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
 
-                HotelContainer.repository
-                    .observeBurgers()
+                HotelContainer.getRepository(applicationContext).observeBurgers()
                     .collect { cachedBurgers ->
 
                         adapter.burgers = cachedBurgers
@@ -92,7 +91,7 @@ class MealCart :AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val result =
-                    HotelContainer.repository.refreshIfStale()
+                    HotelContainer.getRepository(applicationContext).refreshIfStale()
 
                 Log.d("MealCart", "Refresh result: $result")
             } catch (e: Exception) {
@@ -126,7 +125,7 @@ class MealCart :AppCompatActivity() {
     private fun refreshMealCart() {
         lifecycleScope.launch {
             try {
-                HotelContainer.repository.refreshIfStale()
+                HotelContainer.getRepository(applicationContext).refreshIfStale()
             } catch (e: Exception) {
                 Log.e("MealCart", "Could not refresh catalogue", e)
             }

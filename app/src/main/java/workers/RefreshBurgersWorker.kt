@@ -1,5 +1,7 @@
 package com.example.hotel.workers
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.hotel.repositories.BurgerRepository
@@ -11,8 +13,9 @@ class RefreshBurgersWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun doWork(): Result {
-        val repository: BurgerRepository = HotelContainer.repository
+        val repository: BurgerRepository = HotelContainer.getRepository(applicationContext)
         return when (val result = repository.refreshIfStale()) {
             RefreshResult.Updated,
             RefreshResult.AlreadyFresh,

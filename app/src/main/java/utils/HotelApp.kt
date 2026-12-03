@@ -13,7 +13,6 @@ import java.util.concurrent.TimeUnit
 class HotelApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        HotelContainer.initialize(this)
 
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)

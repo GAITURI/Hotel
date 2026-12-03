@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.gms.google.services)
     alias(libs.plugins.kotlin.parcelize)
+    alias(libs.plugins.room)
     id("org.jetbrains.kotlin.kapt")
 
 }
@@ -43,6 +44,9 @@ android {
 
     kotlinOptions {
         jvmTarget = "11"
+    }
+    room {
+        schemaDirectory("$projectDir/schemas")
     }
 
     buildFeatures {
