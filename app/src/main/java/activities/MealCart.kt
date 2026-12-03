@@ -4,12 +4,14 @@ package activities
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -23,6 +25,13 @@ import retrofit2.Callback
 import retrofit2.Response
 import utils.RetrofitInstance
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.hotel.data.local.toDomain
+import com.example.hotel.utils.HotelContainer
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 class MealCart :AppCompatActivity() {
     //private lateinit var declares private, non-nullable properties that can be initalized later
@@ -38,52 +47,91 @@ class MealCart :AppCompatActivity() {
     //we update it based on the changes made in checkout
 
 
+    @RequiresApi(Build.VERSION_CODES.O)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mealcart)
+
         bottomNavigationView= findViewById(R.id.bottom_navigation)
         recyclerView=findViewById(R.id.pizzaDessertRecyclerView)
+
         manager= LinearLayoutManager(this)
         recyclerView.layoutManager= manager
-
+        // 1. Initialize the adapter FIRST
         //this refers to the instance of pizzadessertadapter created in mealcart activity
         adapter= PizzaDessertAdapter(burgers= mutableListOf()){
-            cartItem ->
+                cartItem ->
             val existingItemIndex= cartItems.indexOfFirst{it.burger.id == cartItem.burger.id }
             if(existingItemIndex != -1){
                 cartItems[existingItemIndex].quantity +=1
 
             }else{
-               val newCartItem = CartItem(cartItem.burger, 1)
+                val newCartItem = CartItem(cartItem.burger, 1)
                 cartItems.add(newCartItem)
 
             }
         }
         recyclerView.adapter= adapter
-        getAllData()
-        bottomNavigationView.setOnItemSelectedListener {
-         item->   when(item.itemId){
-                R.id.bookingActivity ->{
-                    showCancelOrderDialog()
-                    true
-                }
-                R.id.mealCartActivity -> {
-                    refreshMealCart()
-                    true
-                }
-                R.id.checkOutActivity -> {
-                    goToCheckout()
-                    true
-                }
-                else->false
+        // 2. Observe the local Room database
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
 
-                 }
+                HotelContainer.repository
+                    .observeBurgers()
+                    .collect { cachedBurgers ->
+
+                        adapter.burgers = cachedBurgers
+                            .map { it.toDomain() }
+                            .toMutableList()
+
+                        adapter.notifyDataSetChanged()
+                    }
+            }
+        }
+        // 3. Request a refresh only when the repository determines it is necessary
+        lifecycleScope.launch {
+            try {
+                val result =
+                    HotelContainer.repository.refreshIfStale()
+
+                Log.d("MealCart", "Refresh result: $result")
+            } catch (e: Exception) {
+                Log.e("MealCart", "Refresh failed: ${e.message}", e)
+            }
+        }
+//        4.configure navigation
+        bottomNavigationView.setOnItemSelectedListener {
+                item->   when(item.itemId){
+            R.id.bookingActivity ->{
+                showCancelOrderDialog()
+                true
+            }
+            R.id.mealCartActivity -> {
+                refreshMealCart()
+                true
+            }
+            R.id.checkOutActivity -> {
+                goToCheckout()
+                true
+            }
+            else->false
+
+        }
         }
     }
 
+
+
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun refreshMealCart() {
-        cartItems.clear()
-        getAllData()
+        lifecycleScope.launch {
+            try {
+                HotelContainer.repository.refreshIfStale()
+            } catch (e: Exception) {
+                Log.e("MealCart", "Could not refresh catalogue", e)
+            }
+        }
+
         adapter.notifyDataSetChanged()
 
     }
@@ -104,45 +152,31 @@ class MealCart :AppCompatActivity() {
     }
 
     //fetching data from the api
-     private  fun getAllData() {
+     private suspend fun getAllData() {
             //get an instance of our API SERVICE Through the retrofitInstance Object
             val apiService = RetrofitInstance.api
     //make an asynchronous call to the APi to get a list of burgers, which uses an anonymous callback to handle the response
-            val call = apiService.getAllBurgers().enqueue(object : Callback<List<Burgers>> {
-                override fun onResponse(call: Call<List<Burgers>>, response: Response<List<Burgers>>) {
-                    if (response.isSuccessful) {
-                        //initialize our recyclerview and applying configurations within the apply block
-                        //we create and set the pizzaDessertAdapter for the recyclerview
-                        val burgers = response.body() ?: emptyList()
-                            for (burger in burgers){
-                                val name= burger.name?:"Unknown burger"
-                                val price= burger.price ?:0
-                                val description=burger.description ?:"No description available"
-                                val images= burger.images ?:emptyList()
-                            }
-                        setUpRecyclerView(burgers)
-                    }else{
-                        Log.e("API Error", "Response not successful: ${response.code()}")
+        lifecycleScope.launch {
+            try {
+                val response = apiService.getAllBurgers()
 
-                    }
+                if (response.isSuccessful) {
+                    val burgers = response.body().orEmpty()
+
+                    // Process the returned burgers
+                } else {
+                    Log.e("HotelApp", "API error: ${response.code()}")
                 }
-                override fun onFailure(call: Call<List<Burgers>>, t: Throwable) {
-                    Log.e("API Error", "Network request failed: ${t.message}")
-                }
-            })
+
+            } catch (e: IOException) {
+                Log.e("HotelApp", "Network error: ${e.message}")
+            } catch (e: Exception) {
+                Log.e("HotelApp", "Unexpected error: ${e.message}")
+            }
+        }
 
         }
-        private fun setUpRecyclerView(burgers:List<Burgers>){
-            //.burgers is a property(variable) within the pizzadessertadapter class
-            //its a List<Burgers> that holds the actual data(the list of burger objects)that the adapter will use to populate the recyclerview
-            //= burgers refers to the List<Burgers> received from the API CALL IN THE GET
-            //ITS THE NEW LIST OF BURGERS THAT WE WANT TO DISPLAY
-           adapter.burgers= burgers.toMutableList()
-            adapter.notifyDataSetChanged()
 
-
-
-    }
 //using ActivityResult API for navigating to checkout and potentially receiving a result
     private val checkOutActivityResultLauncher=registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()){

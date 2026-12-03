@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.gms.google.services)
     alias(libs.plugins.kotlin.parcelize)
+    id("org.jetbrains.kotlin.kapt")
 
 }
 
@@ -20,8 +21,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "HOTEL_API_BASE_URL", "\"https://burgers-hub.p.rapidapi.com/burgers/\"")
+
     }
 
     buildTypes {
@@ -44,6 +46,7 @@ android {
     }
 
     buildFeatures {
+         buildConfig=true
         compose = true
         dataBinding = true  // ✅ Use dataBinding instead of viewBinding (if needed)
         viewBinding= true
@@ -75,7 +78,7 @@ dependencies {
     implementation(libs.androidx.activity)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.compose.material.material)
-
+    implementation(libs.androidx.work.runtime.ktx)
 
     // UI & Network
     implementation(libs.floatingsearchview)
@@ -87,7 +90,7 @@ dependencies {
     implementation(libs.glide)
     implementation(libs.okhttp3.integration)
     implementation(libs.androidx.room.runtime)
-    implementation("androidx.room:room-ktx:2.7.1")
+    implementation(libs.androidx.room.ktx)
     implementation(libs.volley)
     implementation(libs.firebase.database.ktx)
     implementation(libs.litert.metadata)
@@ -96,6 +99,8 @@ dependencies {
     implementation(libs.androidx.espresso.core)
     annotationProcessor(libs.androidx.room.compiler)
     annotationProcessor(libs.glide.compiler)
+    kapt(libs.androidx.room.compiler)
+    kapt(libs.glide.compiler)
 
     // Firebase
     implementation(libs.firebase.auth)

@@ -47,8 +47,11 @@ firebaseDatabaseKtx = "21.0.0"
 litertMetadata = "1.2.0"
 playServicesBase = "18.0.1"
 firebaseMessaging = "24.1.1"
+workRuntimeKtx = "2.12.0"
 
 [libraries]
+androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "roomCompiler" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntimeKtx" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 androidx-compose-material-material = { module = "androidx.compose.material:material", version.ref = "composeMaterial2" }
@@ -114,3 +117,4 @@ kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 google-gms-google-services = { id = "com.google.gms.google-services", version.ref = "googleGmsGoogleServices" }
 kotlin-parcelize={id= "kotlin-parcelize"}
+kotlin-kapt = { id = "org.jetbrains.kotlin.kapt", version.ref = "kotlin" }
