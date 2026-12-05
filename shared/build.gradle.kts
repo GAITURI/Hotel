@@ -12,21 +12,24 @@ kotlin {
         compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }
     }
 
+    // iOS: add iosArm64()/iosSimulatorArm64() here once the iosMain actuals exist.
+    // See docs/KMP_MIGRATION.md ("Adding iOS") - Retrofit, OkHttp and Glide are JVM/Android-only.
+
     sourceSets {
         commonMain.dependencies {
             api(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            implementation(compose.components.resources)
             implementation(libs.jetbrains.lifecycle.viewmodel)
             implementation(libs.jetbrains.lifecycle.viewmodel.compose)
             api(libs.kotlinx.coroutines.core)
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
-            // Compose Multiplatform's preview artifact (matches Compose 1.7.x).
-            // Do NOT use an androidx ui-tooling-preview "latest" artifact: it pulls Kotlin 2.2 libraries.
-            implementation(compose.components.uiToolingPreview)
+            implementation(libs.glide)
+            implementation(libs.glide.compose)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -45,6 +48,8 @@ android {
     }
 }
 
-dependencies {
-    debugImplementation(compose.uiTooling)
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "com.example.hotel.shared.resources"
+    generateResClass = always
 }

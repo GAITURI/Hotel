@@ -21,7 +21,7 @@ data class AuthUiState(
 class AuthViewModel(
     private val auth: AuthRepository,
     private val connectivity: ConnectivityChecker,
-    private val cart: Cart = Cart(),
+    private val cart: Cart,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(AuthUiState())
