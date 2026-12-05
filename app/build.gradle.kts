@@ -1,19 +1,26 @@
-
-
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.google.gms.google.services)
-    alias(libs.plugins.kotlin.parcelize)
-    id("org.jetbrains.kotlin.kapt")
-
 }
+
+// The RapidAPI key must NOT live in source control. Put it in local.properties:
+//   RAPIDAPI_KEY=xxxxxxxx
+// (or export RAPIDAPI_KEY in CI).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val rapidApiKey: String = localProps.getProperty("RAPIDAPI_KEY") ?: System.getenv("RAPIDAPI_KEY") ?: ""
 
 android {
     namespace = "com.example.hotel"
     compileSdk = 35
+    buildToolsVersion = "35.0.1"
 
     defaultConfig {
         applicationId = "com.example.hotel"
@@ -22,17 +29,15 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "HOTEL_API_BASE_URL", "\"https://burgers-hub.p.rapidapi.com/burgers/\"")
 
+        buildConfigField("String", "RAPIDAPI_KEY", "\"$rapidApiKey\"")
+        buildConfigField("String", "RAPIDAPI_HOST", "\"burgers-hub.p.rapidapi.com\"")
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -40,122 +45,39 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
-
-    kotlinOptions {
-        jvmTarget = "11"
-    }
+    kotlinOptions { jvmTarget = "11" }
 
     buildFeatures {
-         buildConfig=true
         compose = true
-        dataBinding = true  // ✅ Use dataBinding instead of viewBinding (if needed)
-        viewBinding= true
-    }
-    dependenciesInfo {
-        includeInApk = true
-        includeInBundle = true
-    }
-    buildToolsVersion = "35.0.1"
-    testOptions{
-        unitTests{
-            isIncludeAndroidResources= true
-        }
+        buildConfig = true
     }
 }
 
 dependencies {
-    implementation(libs.material)
+    implementation(project(":shared"))
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.material3)
-    implementation(libs.androidx.material3)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.activity)
-    implementation(libs.androidx.constraintlayout)
-    implementation(libs.androidx.compose.material.material)
-    implementation(libs.androidx.work.runtime.ktx)
 
-    // UI & Network
-    implementation(libs.floatingsearchview)
+    // Networking: Retrofit + OkHttp (unchanged choice), now behind shared repository interfaces
     implementation(libs.retrofit)
-    implementation(libs.gson)
     implementation(libs.converter.gson)
+    implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.logging.interceptor)
+
+    // Images: Glide on OkHttp (unchanged choice); Compose side lives in :shared/androidMain
     implementation(libs.glide)
     implementation(libs.okhttp3.integration)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    implementation(libs.volley)
-    implementation(libs.firebase.database.ktx)
-    implementation(libs.litert.metadata)
-    implementation(libs.play.services.base)
-    implementation(libs.firebase.messaging)
-    implementation(libs.androidx.espresso.core)
-    annotationProcessor(libs.androidx.room.compiler)
-    annotationProcessor(libs.glide.compiler)
-    kapt(libs.androidx.room.compiler)
-    kapt(libs.glide.compiler)
+    ksp(libs.glide.ksp)
 
-    // Firebase
+    // Firebase (auth, realtime database orders, FCM)
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.database.ktx)
+    implementation(libs.firebase.messaging)
+    implementation(libs.play.services.base)
+    implementation(libs.kotlinx.coroutines.play.services)
 
-    // UI Extras
-    implementation(libs.circleimageview)
-    implementation(libs.android.gif.drawable)
-    implementation (libs.lottie)
-
-    // Lifecycle & ViewModel
-    implementation(libs.androidx.lifecycle.livedata.ktx)
-    implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.fragment.ktx)
-
-    // ✅ Explicitly add Data Binding Runtime (tovoid version mismatch)
-    implementation(libs.androidx.databinding.runtime)
-
-    // Testing a
-    implementation(libs.androidx.runner)
-    implementation(libs.car.ui.lib)
-    implementation(libs.picasso)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.ui.test.junit4)
-    debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation(libs.androidx.ui.test.manifest)
-
-//    roboelectric
-    testImplementation(libs.robolectric)
-    testImplementation(libs.mockk)
-    testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.test.ext.junit)
-    testImplementation(libs.google.truth)
-}
-
-
-// ✅ Force consistent versions to avoid duplicates
-configurations.all {
-    resolutionStrategy {
-        eachDependency {
-            if (requested.group == "androidx.databinding" && requested.name == "baseLibrary") {
-                // Exclude baseLibrary from all dependencies
-                exclude(group = "androidx.databinding", module = "baseLibrary")
-                        when (requested.name) {
-                            "databinding-common" -> useVersion("8.8.0")
-                            "databinding-runtime" -> useVersion("8.8.0")
-                            "databinding-compiler" -> useVersion("8.8.0")
-
-                        }
-
-
-            }
-
-        }
-    }
 }
