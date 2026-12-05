@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "hotel"
 include(":app")
+include(":shared")

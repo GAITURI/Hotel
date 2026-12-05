@@ -1,0 +1,11 @@
+diff a/build.gradle.kts b/build.gradle.kts	(rejected hunks)
+@@ -3,5 +3,8 @@ plugins {
+     alias(libs.plugins.android.application) apply false
+     alias(libs.plugins.kotlin.android) apply false
+     alias(libs.plugins.kotlin.compose) apply false
++    alias(libs.plugins.android.library) apply false
++    alias(libs.plugins.kotlin.multiplatform) apply false
++    alias(libs.plugins.compose.multiplatform) apply false
+     alias(libs.plugins.google.gms.google.services) apply false
+ }
+\ No newline at end of file
