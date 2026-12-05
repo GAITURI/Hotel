@@ -30,12 +30,18 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.glide)
             implementation(libs.glide.compose)
+            implementation(compose.components.uiToolingPreview)
+
         }
+
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
         }
     }
+}
+dependencies {
+    debugImplementation(compose.uiTooling)                        // lets Studio render previews
 }
 
 android {
