@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "orders": {
+      "$orderId": {
+        ".read": "auth != null && (data.child('user_id').val() == auth.uid || data.child('seller_id').val() == auth.uid)",
+        ".write": false
+      }
+    }
+  }
+}
