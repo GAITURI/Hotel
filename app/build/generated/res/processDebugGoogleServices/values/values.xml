@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gcm_defaultSenderId" translatable="false">245929255945</string>
+    <string name="google_api_key" translatable="false">AIzaSyBRe3lxxnIpSMTrKJ8w5Dz4aawT21KbWqs</string>
+    <string name="google_app_id" translatable="false">1:245929255945:android:0d127fae88047f1e9484d8</string>
+    <string name="google_crash_reporting_api_key" translatable="false">AIzaSyBRe3lxxnIpSMTrKJ8w5Dz4aawT21KbWqs</string>
+    <string name="google_storage_bucket" translatable="false">fir-workout-c94f5.firebasestorage.app</string>
+    <string name="project_id" translatable="false">fir-workout-c94f5</string>
+</resources>

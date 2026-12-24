@@ -1,0 +1,186 @@
+[
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_delivery_boy_bumpy_ride.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_delivery_boy_bumpy_ride.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_cleaning.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/cleaning.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_ic_launcher_foreground.xml.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/ic_launcher_foreground.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_cart.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/cart.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xhdpi_ic_launcher_round.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xhdpi/ic_launcher_round.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_gym.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/gym.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_messaging.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_messaging.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xxxhdpi_ic_launcher_round.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xxxhdpi/ic_launcher_round.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_entlogo.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/entlogo.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xxxhdpi_ic_launcher.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xxxhdpi/ic_launcher.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-hdpi_ic_progress.png.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-hdpi/ic_progress.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_hotelpic.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/hotelpic.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_splash_animation.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_splash_animation.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-anydpi-v26_ic_launcher_round.xml.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-anydpi-v26/ic_launcher_round.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_meatjoints.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/meatjoints.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_delivery.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/delivery.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-anydpi-v26/ic_launcher.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xxhdpi_ic_launcher_round.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xxhdpi/ic_launcher_round.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_pizza.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/pizza.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xhdpi_ic_launcher.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xhdpi/ic_launcher.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_loading_gif.gif.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/loading_gif.gif"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/font_gadugi_bold.ttf.flat",
+        "source": "com.example.hotel.app-main-60:/font/gadugi_bold.ttf"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_cleanloog.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/cleanloog.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_cuisine.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/cuisine.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_background.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/background.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-mdpi_ic_launcher.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-mdpi/ic_launcher.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/xml_backup_rules.xml.flat",
+        "source": "com.example.hotel.app-main-60:/xml/backup_rules.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-hdpi_fawzy_logo.png.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-hdpi/fawzy_logo.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_foodlogo1.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/foodlogo1.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-xxhdpi_ic_launcher.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-xxhdpi/ic_launcher.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_catering.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/catering.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_ic_tick_red.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/ic_tick_red.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/xml_data_extraction_rules.xml.flat",
+        "source": "com.example.hotel.app-main-60:/xml/data_extraction_rules.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_logistics.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/logistics.png"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_developer.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_developer.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_ic_launcher_background.xml.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/ic_launcher_background.xml"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_girl_with_a_notebook.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_girl_with_a_notebook.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-hdpi_ic_launcher.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-hdpi/ic_launcher.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/raw_lottie_watch_videos.json.flat",
+        "source": "com.example.hotel.app-main-60:/raw/lottie_watch_videos.json"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_drinksimage.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/drinksimage.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_carlogo.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/carlogo.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-mdpi_ic_launcher_round.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-mdpi/ic_launcher_round.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_splashback.jpg.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/splashback.jpg"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/font_gadugi.ttf.flat",
+        "source": "com.example.hotel.app-main-60:/font/gadugi.ttf"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/mipmap-hdpi_ic_launcher_round.webp.flat",
+        "source": "com.example.hotel.app-main-60:/mipmap-hdpi/ic_launcher_round.webp"
+    },
+    {
+        "merged": "com.example.hotel.app-debug-58:/drawable_booking.png.flat",
+        "source": "com.example.hotel.app-main-60:/drawable/booking.png"
+    }
+]

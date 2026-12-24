@@ -1,0 +1,1501 @@
+Subject: [PATCH] Initial implementation of the hotel payments backend API and financial schema.
+---
+Index: backend/.env.example
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/.env.example b/backend/.env.example
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/.env.example	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,12 @@
++APP_ENV=development
++DATABASE_URL=postgresql+psycopg://postgres:password@host:6543/postgres?sslmode=require
++FIREBASE_PROJECT_ID=replace-with-firebase-project-id
++FIREBASE_DATABASE_URL=https://replace-with-project-default-rtdb.firebaseio.com
++FIREBASE_SERVICE_ACCOUNT_JSON=
++PAYMENTS_ENABLED=false
++PAYMENT_PROVIDER=stripe
++STRIPE_SECRET_KEY=
++STRIPE_WEBHOOK_SECRET=
++DEFAULT_CURRENCY=kes
++PLATFORM_COUNTRY=KE
++# Set PLATFORM_COMMISSION_BPS explicitly after approving the business commission policy.
+Index: backend/README.md
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/README.md b/backend/README.md
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/README.md	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,21 @@
++# Hotel payments API
++
++See [`../docs/PAYMENTS_AND_PAYOUTS_IMPLEMENTATION.md`](../docs/PAYMENTS_AND_PAYOUTS_IMPLEMENTATION.md) for the architecture, provider approval gate, data model, state machines and deployment checklist.
++
++## Local setup
++
++1. Create a virtual environment and install `requirements.txt`.
++2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `FIREBASE_PROJECT_ID`, and `FIREBASE_SERVICE_ACCOUNT_JSON`.
++3. Apply `supabase/migrations/202612240001_initial_payments.sql` to the Supabase project.
++4. Keep `PAYMENTS_ENABLED=false` until the payment provider confirms platform, seller-country, SDK and daily settlement eligibility.
++5. Seed `products` with the server-owned catalog and `seller_accounts` with approved connected-account mappings before testing checkout/settlement.
++6. Set `FIREBASE_DATABASE_URL` for the worker's legacy Realtime Database order mirror.
++7. Run `uvicorn app.main:app --reload` from this directory.
++
++Merge `firebase-database-rules.recommended.json` into the existing Realtime Database rules after reviewing other app paths. It denies client writes to `/orders` while allowing authenticated customers/sellers to read their own order mirror.
++
++The API intentionally returns HTTP 503 for checkout and webhook operations while payments are disabled. This prevents a partially configured app from appearing to accept money.
++
++## Worker
++
++Run `python -m app.worker` as a Render background worker after provider credentials and seller account mappings are configured. The worker processes the transactional outbox and retries using the same transfer idempotency key.
+Index: backend/app/__init__.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/__init__.py b/backend/app/__init__.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/__init__.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,1 @@
++"""Hotel payments backend."""
+Index: backend/app/auth.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/auth.py b/backend/app/auth.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/auth.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,43 @@
++import json
++from functools import lru_cache
++from fastapi import Depends, HTTPException
++from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
++import firebase_admin
++from firebase_admin import auth as firebase_auth, credentials
++from .config import settings
++
++_bearer = HTTPBearer(auto_error=False)
++
++
++@lru_cache
++def _firebase_app():
++    if not settings.firebase_project_id:
++        raise RuntimeError("FIREBASE_PROJECT_ID is not configured")
++    try:
++        return firebase_admin.get_app()
++    except ValueError:
++        if settings.firebase_service_account_json:
++            info = json.loads(settings.firebase_service_account_json)
++            cred = credentials.Certificate(info)
++            options = {"projectId": settings.firebase_project_id}
++            if settings.firebase_database_url:
++                options["databaseURL"] = settings.firebase_database_url
++            return firebase_admin.initialize_app(cred, options)
++        options = {"projectId": settings.firebase_project_id}
++        if settings.firebase_database_url:
++            options["databaseURL"] = settings.firebase_database_url
++        return firebase_admin.initialize_app(options=options)
++
++
++async def current_user(credentials_header: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> str:
++    if credentials_header is None or credentials_header.scheme.lower() != "bearer":
++        raise HTTPException(status_code=401, detail="Authentication required")
++    try:
++        app = _firebase_app()
++        claims = firebase_auth.verify_id_token(credentials_header.credentials, app=app, check_revoked=True)
++        uid = claims.get("uid") or claims.get("sub")
++        if not uid:
++            raise ValueError("Token has no subject")
++        return str(uid)
++    except Exception:
++        raise HTTPException(status_code=401, detail="Invalid or expired authentication token") from None
+Index: backend/app/config.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/config.py b/backend/app/config.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/config.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,37 @@
++from functools import lru_cache
++from pydantic import Field
++from pydantic_settings import BaseSettings, SettingsConfigDict
++
++
++class Settings(BaseSettings):
++    app_env: str = "development"
++    database_url: str = ""
++    firebase_project_id: str = ""
++    firebase_database_url: str = ""
++    firebase_service_account_json: str = ""
++    payments_enabled: bool = False
++    payment_provider: str = "stripe"
++    stripe_secret_key: str = ""
++    stripe_webhook_secret: str = ""
++    default_currency: str = "kes"
++    platform_country: str = "KE"
++    platform_commission_bps: int | None = Field(default=None, ge=0, le=10_000)
++
++    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
++
++    @property
++    def stripe_ready(self) -> bool:
++        return (
++            self.payments_enabled
++            and self.payment_provider.lower() == "stripe"
++            and bool(self.stripe_secret_key)
++            and bool(self.stripe_webhook_secret)
++        )
++
++
++@lru_cache
++def get_settings() -> Settings:
++    return Settings()
++
++
++settings = get_settings()
+Index: backend/app/database.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/database.py b/backend/app/database.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/database.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,32 @@
++from collections.abc import Generator
++from sqlalchemy import create_engine
++from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
++from .config import settings
++
++
++class Base(DeclarativeBase):
++    pass
++
++
++_engine = None
++_SessionLocal = None
++if settings.database_url:
++    _engine = create_engine(
++        settings.database_url,
++        pool_pre_ping=True,
++        pool_size=3,
++        max_overflow=2,
++        pool_recycle=300,
++        connect_args={"prepare_threshold": None},
++    )
++    _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
++
++
++def get_db() -> Generator[Session, None, None]:
++    if _SessionLocal is None:
++        raise RuntimeError("DATABASE_URL is not configured")
++    db = _SessionLocal()
++    try:
++        yield db
++    finally:
++        db.close()
+Index: backend/app/main.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/main.py b/backend/app/main.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/main.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,10 @@
++from fastapi import FastAPI
++from .routes import router
++
++app = FastAPI(title="Hotel Payments API", version="0.1.0")
++app.include_router(router)
++
++
++@app.get("/health")
++def health():
++    return {"status": "ok"}
+Index: backend/app/models.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/models.py b/backend/app/models.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/models.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,112 @@
++import uuid
++from datetime import datetime, timezone
++from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
++from sqlalchemy.dialects.postgresql import JSONB, UUID
++from sqlalchemy.orm import Mapped, mapped_column
++from .database import Base
++
++
++def utcnow() -> datetime:
++    return datetime.now(timezone.utc)
++
++
++class Product(Base):
++    __tablename__ = "products"
++    id: Mapped[str] = mapped_column(String(100), primary_key=True)
++    name: Mapped[str] = mapped_column(String(200), nullable=False)
++    seller_uid: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    unit_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
++
++
++class SellerAccount(Base):
++    __tablename__ = "seller_accounts"
++    seller_uid: Mapped[str] = mapped_column(String(128), primary_key=True)
++    provider: Mapped[str] = mapped_column(String(32), nullable=False)
++    provider_account_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
++    country: Mapped[str] = mapped_column(String(2), nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    payouts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
++    payout_schedule: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
++
++
++class Order(Base):
++    __tablename__ = "orders"
++    __table_args__ = (
++        UniqueConstraint("customer_uid", "idempotency_key", name="uq_order_customer_idempotency"),
++        Index("ix_orders_seller_status", "seller_uid", "order_status"),
++    )
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    customer_uid: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    seller_uid: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
++    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
++    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    order_status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_PAYMENT")
++    payment_status: Mapped[str] = mapped_column(String(32), nullable=False, default="CREATED")
++    provider: Mapped[str] = mapped_column(String(32), nullable=False)
++    provider_payment_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
++    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++
++
++class OrderItem(Base):
++    __tablename__ = "order_items"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
++    product_id: Mapped[str] = mapped_column(String(100), nullable=False)
++    product_name: Mapped[str] = mapped_column(String(200), nullable=False)
++    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
++    unit_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    line_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++
++
++class LedgerEntry(Base):
++    __tablename__ = "seller_ledger_entries"
++    __table_args__ = (UniqueConstraint("order_id", "entry_type", name="uq_ledger_order_type"),)
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("orders.id"), nullable=False, index=True)
++    seller_uid: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
++    gross_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    commission_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
++    net_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    transfer_status: Mapped[str] = mapped_column(String(32), nullable=False, default="ELIGIBLE")
++    provider_transfer_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
++
++
++class OutboxEvent(Base):
++    __tablename__ = "outbox_events"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    aggregate_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
++    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
++    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING", index=True)
++    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
++    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
++
++
++class ProviderEvent(Base):
++    __tablename__ = "provider_events"
++    id: Mapped[str] = mapped_column(String(128), primary_key=True)
++    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
++    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
++
++
++class Payout(Base):
++    __tablename__ = "payouts"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    seller_uid: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
++    provider_payout_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
++    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
++    currency: Mapped[str] = mapped_column(String(3), nullable=False)
++    status: Mapped[str] = mapped_column(String(32), nullable=False)
++    arrival_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+Index: backend/app/money.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/money.py b/backend/app/money.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/money.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,6 @@
++def calculate_commission(amount_minor: int, commission_bps: int) -> int:
++    if amount_minor <= 0:
++        raise ValueError("amount must be positive")
++    if commission_bps < 0 or commission_bps > 10_000:
++        raise ValueError("commission basis points must be between 0 and 10000")
++    return (amount_minor * commission_bps) // 10_000
+Index: backend/app/provider.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/provider.py b/backend/app/provider.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/provider.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,52 @@
++from typing import Any
++import stripe
++from fastapi import HTTPException
++from .config import settings
++
++
++class StripeProvider:
++    """Platform-charge + later Connect transfer adapter.
++
++    This adapter remains disabled until the Kenyan platform account, Connect
++    country support and PaymentSheet compatibility are explicitly approved.
++    """
++
++    def __init__(self) -> None:
++        if not settings.stripe_ready:
++            raise HTTPException(status_code=503, detail="Payment provider is not enabled for this environment")
++        stripe.api_key = settings.stripe_secret_key
++
++    def create_payment_intent(self, *, amount: int, currency: str, order_id: str, seller_uid: str) -> Any:
++        return stripe.PaymentIntent.create(
++            amount=amount,
++            currency=currency.lower(),
++            automatic_payment_methods={"enabled": True},
++            transfer_group=f"order_{order_id}",
++            metadata={"order_id": order_id, "seller_uid": seller_uid},
++            idempotency_key=f"checkout:{order_id}",
++        )
++
++    def retrieve_payment_intent(self, payment_intent_id: str) -> Any:
++        return stripe.PaymentIntent.retrieve(payment_intent_id)
++
++    def retrieve_payout(self, payout_id: str, connected_account_id: str) -> Any:
++        return stripe.Payout.retrieve(payout_id, stripe_account=connected_account_id)
++
++    def create_seller_transfer(self, *, amount: int, currency: str, destination: str, order_id: str, payment_intent_id: str) -> Any:
++        intent = stripe.PaymentIntent.retrieve(payment_intent_id, expand=["latest_charge"])
++        charge = intent.get("latest_charge")
++        charge_id = charge.get("id") if isinstance(charge, dict) else charge
++        if not charge_id:
++            raise RuntimeError("The payment charge is not yet available for seller transfer")
++        return stripe.Transfer.create(
++            amount=amount,
++            currency=currency.lower(),
++            destination=destination,
++            source_transaction=charge_id,
++            transfer_group=f"order_{order_id}",
++            idempotency_key=f"seller-transfer:{order_id}",
++        )
++
++
++def provider_or_503() -> StripeProvider:
++    return StripeProvider()
+Index: backend/app/reconciliation.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/reconciliation.py b/backend/app/reconciliation.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/reconciliation.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,72 @@
++"""Scheduled reconciliation for stale payments and provider payouts."""
++from datetime import datetime, timedelta, timezone
++from .config import settings
++from .database import _SessionLocal
++from .models import Order, Payout, SellerAccount, OutboxEvent
++from .provider import provider_or_503
++
++
++def reconcile() -> dict[str, int]:
++    if _SessionLocal is None or not settings.stripe_ready:
++        return {"payments_checked": 0, "payouts_checked": 0}
++    db = _SessionLocal()
++    payments_checked = payouts_checked = 0
++    try:
++        cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
++        stale_orders = db.query(Order).filter(
++            Order.provider == "stripe",
++            Order.provider_payment_id.is_not(None),
++            Order.created_at <= cutoff,
++            Order.order_status == "PENDING_PAYMENT",
++            Order.payment_status.notin_(["SUCCEEDED", "CANCELED"]),
++        ).limit(500).all()
++        provider = provider_or_503()
++        for order in stale_orders:
++            try:
++                intent = provider.retrieve_payment_intent(order.provider_payment_id)
++                current = db.query(Order).filter(Order.id == order.id).with_for_update().one()
++                if current.payment_status != "SUCCEEDED":
++                    if intent.status == "succeeded":
++                        current.payment_status = "SUCCEEDED"
++                        if current.order_status == "PENDING_PAYMENT":
++                            current.order_status = "PAID"
++                        db.add(OutboxEvent(
++                            aggregate_id=str(current.id), event_type="ORDER_STATUS_SYNC",
++                            payload={"order_id": str(current.id)},
++                        ))
++                    elif intent.status == "processing":
++                        current.payment_status = "PROCESSING"
++                    elif intent.status == "requires_payment_method":
++                        current.payment_status = "REQUIRES_PAYMENT_METHOD"
++                    elif intent.status == "canceled":
++                        current.payment_status = "CANCELED"
++                    db.commit()
++                payments_checked += 1
++            except Exception:
++                db.rollback()
++                continue
++
++        pending_payouts = db.query(Payout).filter(Payout.status.in_(["PENDING", "IN_TRANSIT"])).limit(500).all()
++        for payout in pending_payouts:
++            seller = db.query(SellerAccount).filter_by(seller_uid=payout.seller_uid).one_or_none()
++            if seller is None:
++                continue
++            try:
++                current = provider.retrieve_payout(payout.provider_payout_id, seller.provider_account_id)
++                payout_row = db.query(Payout).filter_by(provider_payout_id=payout.provider_payout_id).with_for_update().one()
++                payout_row.status = str(current.status).upper()
++                arrival_date = current.get("arrival_date")
++                if arrival_date:
++                    payout_row.arrival_date = datetime.fromtimestamp(int(arrival_date), tz=timezone.utc)
++                db.commit()
++                payouts_checked += 1
++            except Exception:
++                db.rollback()
++                continue
++        return {"payments_checked": payments_checked, "payouts_checked": payouts_checked}
++    finally:
++        db.close()
++
++
++if __name__ == "__main__":
++    print(reconcile())
+Index: backend/app/routes.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/routes.py b/backend/app/routes.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/routes.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,310 @@
++from uuid import UUID
++from hashlib import sha256
++from datetime import datetime, timezone
++from fastapi import APIRouter, Depends, Header, HTTPException, Request
++from sqlalchemy import func
++from sqlalchemy.exc import IntegrityError
++from sqlalchemy.orm import Session
++import stripe
++from .auth import current_user
++from .config import settings
++from .database import get_db
++from .models import Product, SellerAccount, Order, OrderItem, LedgerEntry, OutboxEvent, ProviderEvent, Payout
++from .provider import provider_or_503
++from .money import calculate_commission
++from .schemas import CheckoutRequest, CheckoutResponse, OrderStatusResponse, CompleteOrderResponse, EarningsResponse, PayoutResponse
++
++router = APIRouter(prefix="/v1")
++
++
++def _enqueue_order_status_sync(db: Session, order_id: UUID) -> None:
++    db.add(OutboxEvent(
++        aggregate_id=str(order_id), event_type="ORDER_STATUS_SYNC",
++        payload={"order_id": str(order_id)},
++    ))
++
++
++def _require_provider() -> None:
++    if not settings.stripe_ready:
++        raise HTTPException(status_code=503, detail="Payments are not enabled. Complete provider onboarding and configure test credentials first.")
++
++
++@router.post("/checkout-sessions", response_model=CheckoutResponse)
++def create_checkout_session(
++    payload: CheckoutRequest,
++    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=16, max_length=128),
++    uid: str = Depends(current_user),
++    db: Session = Depends(get_db),
++):
++    _require_provider()
++    request_fingerprint = sha256(
++        "|".join(sorted(f"{item.product_id}:{item.quantity}" for item in payload.items)).encode("utf-8")
++    ).hexdigest()
++    existing = db.query(Order).filter_by(customer_uid=uid, idempotency_key=idempotency_key).one_or_none()
++    if existing:
++        if existing.request_fingerprint != request_fingerprint:
++            raise HTTPException(status_code=409, detail="Idempotency key was already used for a different cart")
++        order = existing
++    else:
++        product_ids = list({item.product_id for item in payload.items})
++        products = db.query(Product).filter(Product.id.in_(product_ids), Product.active.is_(True)).all()
++        by_id = {product.id: product for product in products}
++        if len(by_id) != len(product_ids):
++            raise HTTPException(status_code=422, detail="One or more products are unavailable")
++        sellers = {by_id[item.product_id].seller_uid for item in payload.items}
++        currencies = {by_id[item.product_id].currency.lower() for item in payload.items}
++        if len(sellers) != 1:
++            raise HTTPException(status_code=422, detail="Checkout currently supports one seller per order")
++        if len(currencies) != 1:
++            raise HTTPException(status_code=422, detail="All items in an order must use the same currency")
++        seller_uid = next(iter(sellers))
++        currency = next(iter(currencies))
++        if currency != settings.default_currency.lower():
++            raise HTTPException(status_code=422, detail="This checkout environment only supports its configured default currency")
++        seller_account = db.query(SellerAccount).filter_by(seller_uid=seller_uid, provider="stripe").one_or_none()
++        if seller_account is None or not seller_account.payouts_enabled:
++            raise HTTPException(status_code=409, detail="This seller is not yet enabled to receive payouts")
++        if seller_account.payout_schedule != "daily":
++            raise HTTPException(status_code=409, detail="This seller's payout schedule is not configured for daily settlement")
++        if seller_account.currency.lower() != currency:
++            raise HTTPException(status_code=422, detail="Product currency does not match the seller settlement currency")
++        amount_minor = sum(by_id[item.product_id].unit_amount_minor * item.quantity for item in payload.items)
++        if amount_minor <= 0:
++            raise HTTPException(status_code=422, detail="Order amount must be positive")
++        order = Order(
++            customer_uid=uid, seller_uid=seller_uid, idempotency_key=idempotency_key,
++            request_fingerprint=request_fingerprint, amount_minor=amount_minor, currency=currency, order_status="PENDING_PAYMENT",
++            payment_status="CREATED", provider="stripe",
++        )
++        db.add(order)
++        try:
++            db.flush()
++            for item in payload.items:
++                product = by_id[item.product_id]
++                db.add(OrderItem(
++                    order_id=order.id, product_id=product.id, product_name=product.name,
++                    quantity=item.quantity, unit_amount_minor=product.unit_amount_minor,
++                    line_amount_minor=product.unit_amount_minor * item.quantity,
++                ))
++            db.commit()
++        except IntegrityError:
++            db.rollback()
++            order = db.query(Order).filter_by(customer_uid=uid, idempotency_key=idempotency_key).one_or_none()
++            if order is None:
++                raise HTTPException(status_code=409, detail="Could not safely create checkout") from None
++            if order.request_fingerprint != request_fingerprint:
++                raise HTTPException(status_code=409, detail="Idempotency key was already used for a different cart")
++
++    provider = provider_or_503()
++    try:
++        if order.provider_payment_id:
++            intent = provider.retrieve_payment_intent(order.provider_payment_id)
++        else:
++            intent = provider.create_payment_intent(
++                amount=order.amount_minor, currency=order.currency,
++                order_id=str(order.id), seller_uid=order.seller_uid,
++            )
++            # Re-lock after the remote call: a very fast webhook may already have
++            # marked the order paid. Never overwrite a webhook-confirmed success.
++            persisted_order = db.query(Order).filter(Order.id == order.id).with_for_update().one()
++            persisted_order.provider_payment_id = intent.id
++            if persisted_order.payment_status != "SUCCEEDED":
++                persisted_order.payment_status = str(intent.status).upper()
++            if intent.status == "succeeded":
++                persisted_order.payment_status = "SUCCEEDED"
++                if persisted_order.order_status == "PENDING_PAYMENT":
++                    persisted_order.order_status = "PAID"
++                _enqueue_order_status_sync(db, persisted_order.id)
++            db.commit()
++            order = persisted_order
++        if not intent.client_secret:
++            raise RuntimeError("Provider did not return a client secret")
++        return CheckoutResponse(
++            order_id=str(order.id), provider="stripe", amount_minor=order.amount_minor,
++            currency=order.currency, payment_intent_client_secret=intent.client_secret,
++            payment_status=str(intent.status).upper(),
++        )
++    except HTTPException:
++        raise
++    except Exception:
++        db.rollback()
++        # Do not create a fresh order/key after a provider timeout. The same
++        # checkout request must be retried with this exact Idempotency-Key.
++        raise HTTPException(status_code=502, detail="Payment session could not be confirmed. Retry the same checkout request.") from None
++
++
++@router.get("/orders/{order_id}", response_model=OrderStatusResponse)
++def get_order(order_id: UUID, uid: str = Depends(current_user), db: Session = Depends(get_db)):
++    order = db.query(Order).filter(Order.id == order_id).one_or_none()
++    if order is None or uid not in (order.customer_uid, order.seller_uid):
++        raise HTTPException(status_code=404, detail="Order not found")
++    # A provider retrieve closes the gap where PaymentSheet completed but the
++    # webhook is delayed. It never trusts the Android callback as proof.
++    if order.provider == "stripe" and order.payment_status != "SUCCEEDED" and order.provider_payment_id and settings.stripe_ready:
++        try:
++            intent = provider_or_503().retrieve_payment_intent(order.provider_payment_id)
++            current_order = db.query(Order).filter(Order.id == order.id).with_for_update().one()
++            if current_order.payment_status != "SUCCEEDED":
++                if intent.status == "succeeded":
++                    current_order.payment_status = "SUCCEEDED"
++                    if current_order.order_status == "PENDING_PAYMENT":
++                        current_order.order_status = "PAID"
++                    _enqueue_order_status_sync(db, current_order.id)
++                elif intent.status == "processing":
++                    current_order.payment_status = "PROCESSING"
++                elif intent.status == "requires_payment_method":
++                    current_order.payment_status = "REQUIRES_PAYMENT_METHOD"
++                elif intent.status == "canceled":
++                    current_order.payment_status = "CANCELED"
++                db.commit()
++            order = current_order
++        except Exception:
++            db.rollback()
++    return OrderStatusResponse(
++        order_id=str(order.id), order_status=order.order_status,
++        payment_status=order.payment_status, amount_minor=order.amount_minor, currency=order.currency,
++    )
++
++
++@router.get("/orders/{order_id}/checkout-session", response_model=CheckoutResponse)
++def recover_checkout_session(order_id: UUID, uid: str = Depends(current_user), db: Session = Depends(get_db)):
++    order = db.query(Order).filter(Order.id == order_id).one_or_none()
++    if order is None or order.customer_uid != uid:
++        raise HTTPException(status_code=404, detail="Checkout session not found")
++    if order.provider != "stripe" or not order.provider_payment_id:
++        raise HTTPException(status_code=409, detail="No recoverable payment session exists")
++    provider = provider_or_503()
++    try:
++        intent = provider.retrieve_payment_intent(order.provider_payment_id)
++    except Exception:
++        raise HTTPException(status_code=502, detail="Could not recover payment session") from None
++    return CheckoutResponse(
++        order_id=str(order.id), provider="stripe", amount_minor=order.amount_minor,
++        currency=order.currency, payment_intent_client_secret=intent.client_secret,
++        payment_status=str(intent.status).upper(),
++    )
++
++
++@router.post("/orders/{order_id}/complete", response_model=CompleteOrderResponse)
++def complete_order(order_id: UUID, uid: str = Depends(current_user), db: Session = Depends(get_db)):
++    order = db.query(Order).filter(Order.id == order_id).with_for_update().one_or_none()
++    if order is None or order.seller_uid != uid:
++        raise HTTPException(status_code=404, detail="Order not found")
++    if order.payment_status != "SUCCEEDED" or order.order_status not in {"PAID", "COMPLETED"}:
++        raise HTTPException(status_code=409, detail="Only a paid order can be completed")
++    existing = db.query(LedgerEntry).filter_by(order_id=order.id, entry_type="ORDER_EARNING").one_or_none()
++    if existing:
++        return CompleteOrderResponse(order_id=str(order.id), order_status=order.order_status, earning_status=existing.transfer_status)
++    if settings.platform_commission_bps is None:
++        raise HTTPException(status_code=503, detail="Platform commission policy has not been configured")
++    try:
++        commission = calculate_commission(order.amount_minor, settings.platform_commission_bps)
++    except ValueError as exc:
++        raise HTTPException(status_code=422, detail=str(exc)) from None
++    net_amount = order.amount_minor - commission
++    if net_amount <= 0:
++        raise HTTPException(status_code=422, detail="Seller net amount must be positive")
++    order.order_status = "COMPLETED"
++    order.completed_at = datetime.now(timezone.utc)
++    earning = LedgerEntry(
++        order_id=order.id, seller_uid=order.seller_uid, entry_type="ORDER_EARNING",
++        gross_amount_minor=order.amount_minor, commission_amount_minor=commission,
++        net_amount_minor=net_amount, currency=order.currency, transfer_status="TRANSFER_PENDING",
++    )
++    db.add(earning)
++    db.add(OutboxEvent(
++        aggregate_id=str(order.id), event_type="SELLER_TRANSFER_REQUESTED",
++        payload={"order_id": str(order.id), "seller_uid": order.seller_uid,
++                 "amount_minor": net_amount, "currency": order.currency,
++                 "payment_intent_id": order.provider_payment_id},
++    ))
++    db.add(OutboxEvent(
++        aggregate_id=str(order.id), event_type="ORDER_STATUS_SYNC",
++        payload={"order_id": str(order.id)},
++    ))
++    db.commit()
++    return CompleteOrderResponse(order_id=str(order.id), order_status=order.order_status, earning_status="TRANSFER_PENDING")
++
++
++@router.get("/me/earnings", response_model=EarningsResponse)
++def get_earnings(uid: str = Depends(current_user), db: Session = Depends(get_db)):
++    rows = db.query(LedgerEntry.currency, LedgerEntry.transfer_status, func.sum(LedgerEntry.net_amount_minor)).filter_by(seller_uid=uid).group_by(LedgerEntry.currency, LedgerEntry.transfer_status).all()
++    currency = settings.default_currency.lower()
++    eligible = transferred = 0
++    for row_currency, status, amount in rows:
++        currency = row_currency
++        if status in {"ELIGIBLE", "TRANSFER_PENDING"}:
++            eligible += int(amount or 0)
++        elif status == "TRANSFERRED":
++            transferred += int(amount or 0)
++    return EarningsResponse(currency=currency, eligible_minor=eligible, transferred_minor=transferred)
++
++
++@router.get("/me/payouts", response_model=list[PayoutResponse])
++def get_payouts(uid: str = Depends(current_user), db: Session = Depends(get_db)):
++    rows = db.query(Payout).filter_by(seller_uid=uid).order_by(Payout.created_at.desc()).limit(100).all()
++    return [PayoutResponse(provider_payout_id=row.provider_payout_id, amount_minor=row.amount_minor, currency=row.currency, status=row.status) for row in rows]
++
++
++@router.post("/webhooks/provider")
++async def provider_webhook(request: Request, stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"), db: Session = Depends(get_db)):
++    if not settings.stripe_ready:
++        raise HTTPException(status_code=503, detail="Provider webhook is not configured")
++    raw_body = await request.body()
++    try:
++        event = stripe.Webhook.construct_event(raw_body, stripe_signature, settings.stripe_webhook_secret)
++    except Exception:
++        raise HTTPException(status_code=400, detail="Invalid webhook signature") from None
++    event_id = event["id"]
++    if db.query(ProviderEvent).filter_by(id=event_id).one_or_none():
++        return {"received": True, "duplicate": True}
++    try:
++        db.add(ProviderEvent(id=event_id, event_type=event["type"]))
++        event_type = event["type"]
++        obj = event["data"]["object"]
++        if event_type in {"payment_intent.succeeded", "payment_intent.payment_failed", "payment_intent.canceled", "payment_intent.processing"}:
++            order_id = (obj.get("metadata") or {}).get("order_id")
++            try:
++                order_uuid = UUID(str(order_id)) if order_id else None
++            except ValueError:
++                order_uuid = None
++            order = db.query(Order).filter_by(id=order_uuid).with_for_update().one_or_none() if order_uuid else None
++            if order:
++                if order.provider_payment_id and order.provider_payment_id != obj.get("id"):
++                    raise RuntimeError("Webhook payment intent does not match the stored order")
++                if not order.provider_payment_id:
++                    order.provider_payment_id = obj.get("id")
++                if event_type == "payment_intent.succeeded":
++                    if int(obj.get("amount", -1)) != order.amount_minor or str(obj.get("currency", "")).lower() != order.currency.lower():
++                        raise RuntimeError("Webhook amount or currency does not match the stored order")
++                    order.payment_status = "SUCCEEDED"
++                    if order.order_status == "PENDING_PAYMENT":
++                        order.order_status = "PAID"
++                    _enqueue_order_status_sync(db, order.id)
++                elif event_type == "payment_intent.processing" and order.payment_status != "SUCCEEDED":
++                    order.payment_status = "PROCESSING"
++                elif order.payment_status != "SUCCEEDED":
++                    order.payment_status = "FAILED" if event_type.endswith("failed") else "CANCELED"
++        elif event_type == "account.updated":
++            connected_account = obj.get("id")
++            seller = db.query(SellerAccount).filter_by(provider_account_id=connected_account).one_or_none() if connected_account else None
++            if seller:
++                seller.payouts_enabled = bool(obj.get("payouts_enabled", False))
++        elif event_type in {"payout.created", "payout.updated", "payout.paid", "payout.failed", "payout.canceled"}:
++            connected_account = event.get("account")
++            seller = db.query(SellerAccount).filter_by(provider_account_id=connected_account).one_or_none() if connected_account else None
++            if seller:
++                status = "PAID" if event_type.endswith("paid") else ("FAILED" if event_type.endswith("failed") else ("CANCELED" if event_type.endswith("canceled") else str(obj.get("status", "PENDING")).upper()))
++                payout_obj = db.query(Payout).filter_by(provider_payout_id=obj["id"]).one_or_none()
++                if payout_obj is None:
++                    db.add(Payout(seller_uid=seller.seller_uid, provider_payout_id=obj["id"], amount_minor=obj["amount"], currency=obj["currency"], status=status))
++                elif payout_obj.status != "PAID":
++                    payout_obj.status = status
++        db.commit()
++    except IntegrityError:
++        db.rollback()
++        return {"received": True, "duplicate": True}
++    except Exception:
++        db.rollback()
++        raise HTTPException(status_code=500, detail="Webhook processing failed; provider should retry") from None
++    return {"received": True}
+Index: backend/app/schemas.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/schemas.py b/backend/app/schemas.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/schemas.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,51 @@
++from pydantic import BaseModel, Field, ConfigDict
++
++
++class CheckoutItem(BaseModel):
++    product_id: str = Field(min_length=1, max_length=100)
++    quantity: int = Field(ge=1, le=50)
++
++
++class CheckoutRequest(BaseModel):
++    items: list[CheckoutItem] = Field(min_length=1, max_length=50)
++
++
++class CheckoutResponse(BaseModel):
++    order_id: str
++    provider: str
++    amount_minor: int
++    currency: str
++    payment_intent_client_secret: str
++    payment_status: str
++
++
++class OrderStatusResponse(BaseModel):
++    order_id: str
++    order_status: str
++    payment_status: str
++    amount_minor: int
++    currency: str
++
++
++class CompleteOrderResponse(BaseModel):
++    order_id: str
++    order_status: str
++    earning_status: str
++
++
++class EarningsResponse(BaseModel):
++    currency: str
++    eligible_minor: int
++    transferred_minor: int
++
++
++class PayoutResponse(BaseModel):
++    provider_payout_id: str
++    amount_minor: int
++    currency: str
++    status: str
++
++
++class ErrorResponse(BaseModel):
++    model_config = ConfigDict(extra="allow")
++    detail: str
+Index: backend/app/worker.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/app/worker.py b/backend/app/worker.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/app/worker.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,123 @@
++"""Outbox worker for seller transfers and non-authoritative RTDB order mirrors."""
++from datetime import datetime, timedelta, timezone
++from uuid import UUID
++from sqlalchemy import or_
++from firebase_admin import db as firebase_db
++from .auth import _firebase_app
++from .config import settings
++from .database import _SessionLocal
++from .models import OutboxEvent, LedgerEntry, SellerAccount, Order, OrderItem
++from .provider import provider_or_503
++
++
++def _sync_order_to_realtime_database(db, order_id: str) -> None:
++    """Mirror order visibility for legacy restaurant clients; PostgreSQL remains authoritative."""
++    if not settings.firebase_database_url:
++        raise RuntimeError("FIREBASE_DATABASE_URL is not configured for the legacy order mirror")
++    order = db.query(Order).filter_by(id=UUID(str(order_id))).one()
++    items = db.query(OrderItem).filter_by(order_id=order.id).all()
++    item_map = {}
++    for item in items:
++        item_map[str(item.id)] = {
++            "burger_name": item.product_name,
++            "quantity": item.quantity,
++            # Compatibility/display mirror only. Use *_minor fields for any accounting.
++            "item_cost": item.line_amount_minor / 100,
++            "item_cost_minor": item.line_amount_minor,
++        }
++    status = "completed" if order.order_status == "COMPLETED" else "placed"
++    payload = {
++        "order_id": str(order.id),
++        "user_id": order.customer_uid,
++        "seller_id": order.seller_uid,
++        "order_number": str(order.id)[:8],
++        "total_cost": order.amount_minor / 100,
++        "amount_minor": order.amount_minor,
++        "currency": order.currency,
++        "items": item_map,
++        "status": status,
++        "payment_status": order.payment_status.lower(),
++        "timestamp": int(order.created_at.timestamp() * 1000),
++    }
++    firebase_db.reference(f"orders/{order.id}", app=_firebase_app()).set(payload)
++
++
++def process_one() -> bool:
++    if _SessionLocal is None:
++        return False
++    db = _SessionLocal()
++    claimed_event_id = None
++    try:
++        stale_before = datetime.now(timezone.utc) - timedelta(minutes=5)
++        event_types = ["ORDER_STATUS_SYNC"]
++        if settings.stripe_ready:
++            event_types.append("SELLER_TRANSFER_REQUESTED")
++        event = (
++            db.query(OutboxEvent)
++            .filter(
++                OutboxEvent.event_type.in_(event_types),
++                or_(
++                    (OutboxEvent.status == "PENDING") & ((OutboxEvent.available_at.is_(None)) | (OutboxEvent.available_at <= datetime.now(timezone.utc))),
++                    (OutboxEvent.status == "PROCESSING") & (OutboxEvent.locked_at < stale_before),
++                ),
++            )
++            .order_by(OutboxEvent.created_at)
++            .with_for_update(skip_locked=True)
++            .first()
++        )
++        if event is None:
++            return False
++        claimed_event_id = event.id
++        event.status = "PROCESSING"
++        event.locked_at = datetime.now(timezone.utc)
++        event.attempts += 1
++        db.commit()
++
++        payload = event.payload
++        if event.event_type == "ORDER_STATUS_SYNC":
++            _sync_order_to_realtime_database(db, payload["order_id"])
++        elif event.event_type == "SELLER_TRANSFER_REQUESTED":
++            seller = db.query(SellerAccount).filter_by(seller_uid=payload["seller_uid"]).one_or_none()
++            if seller is None or not seller.payouts_enabled or seller.payout_schedule != "daily":
++                raise RuntimeError("Seller's connected account is not payout-enabled for daily settlement")
++            transfer = provider_or_503().create_seller_transfer(
++                amount=int(payload["amount_minor"]), currency=payload["currency"],
++                destination=seller.provider_account_id, order_id=payload["order_id"],
++                payment_intent_id=payload["payment_intent_id"],
++            )
++            ledger = db.query(LedgerEntry).filter_by(order_id=payload["order_id"], entry_type="ORDER_EARNING").one()
++            ledger.transfer_status = "TRANSFERRED"
++            ledger.provider_transfer_id = transfer.id
++        else:
++            raise RuntimeError("Unsupported outbox event")
++
++        event.status = "PROCESSED"
++        event.last_error = None
++        event.locked_at = None
++        db.commit()
++        return True
++    except Exception as exc:
++        db.rollback()
++        retry = db.query(OutboxEvent).filter_by(id=claimed_event_id).one_or_none() if claimed_event_id else None
++        if retry:
++            retry.status = "PENDING"
++            retry.last_error = type(exc).__name__
++            retry.locked_at = None
++            delay_seconds = min(30 * (2 ** min(max(retry.attempts - 1, 0), 7)), 3_600)
++            retry.available_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
++            db.commit()
++        return False
++    finally:
++        db.close()
++
++
++def run_forever() -> None:
++    import time
++    while True:
++        processed = process_one()
++        if not processed:
++            time.sleep(5)
++
++
++if __name__ == "__main__":
++    run_forever()
+Index: backend/firebase-database-rules.recommended.json
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/firebase-database-rules.recommended.json b/backend/firebase-database-rules.recommended.json
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/firebase-database-rules.recommended.json	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,10 @@
++{
++  "rules": {
++    "orders": {
++      "$orderId": {
++        ".read": "auth != null && (data.child('user_id').val() == auth.uid || data.child('seller_id').val() == auth.uid)",
++        ".write": false
++      }
++    }
++  }
++}
+Index: backend/render.yaml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/render.yaml b/backend/render.yaml
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/render.yaml	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,70 @@
++services:
++  - type: web
++    name: hotel-payments-api
++    runtime: python
++    rootDir: backend
++    buildCommand: pip install -r requirements.txt
++    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
++    healthCheckPath: /health
++    envVars:
++      - key: APP_ENV
++        value: production
++      - key: PAYMENTS_ENABLED
++        value: "false"
++      - key: DATABASE_URL
++        sync: false
++      - key: FIREBASE_PROJECT_ID
++        sync: false
++      - key: FIREBASE_SERVICE_ACCOUNT_JSON
++        sync: false
++      - key: STRIPE_SECRET_KEY
++        sync: false
++      - key: STRIPE_WEBHOOK_SECRET
++        sync: false
++      - key: PLATFORM_COMMISSION_BPS
++        sync: false
++
++  - type: worker
++    name: hotel-payments-outbox-worker
++    runtime: python
++    rootDir: backend
++    buildCommand: pip install -r requirements.txt
++    startCommand: python -m app.worker
++    envVars:
++      - key: APP_ENV
++        value: production
++      - key: PAYMENTS_ENABLED
++        value: "false"
++      - key: DATABASE_URL
++        sync: false
++      - key: FIREBASE_PROJECT_ID
++        sync: false
++      - key: FIREBASE_DATABASE_URL
++        sync: false
++      - key: FIREBASE_SERVICE_ACCOUNT_JSON
++        sync: false
++      - key: STRIPE_SECRET_KEY
++        sync: false
++      - key: STRIPE_WEBHOOK_SECRET
++        sync: false
++      - key: PLATFORM_COMMISSION_BPS
++        sync: false
++
++  - type: cron
++    name: hotel-payments-reconciliation
++    runtime: python
++    rootDir: backend
++    schedule: "0 3 * * *"
++    buildCommand: pip install -r requirements.txt
++    startCommand: python -m app.reconciliation
++    envVars:
++      - key: APP_ENV
++        value: production
++      - key: PAYMENTS_ENABLED
++        value: "false"
++      - key: DATABASE_URL
++        sync: false
++      - key: STRIPE_SECRET_KEY
++        sync: false
++      - key: STRIPE_WEBHOOK_SECRET
++        sync: false
+Index: backend/requirements-dev.txt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/requirements-dev.txt b/backend/requirements-dev.txt
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/requirements-dev.txt	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,3 @@
++-r requirements.txt
++pytest>=8,<10
++httpx>=0.27,<1
+Index: backend/requirements.txt
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/requirements.txt b/backend/requirements.txt
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/requirements.txt	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,7 @@
++fastapi>=0.115,<1
++uvicorn[standard]>=0.30,<1
++SQLAlchemy>=2.0,<3
++psycopg[binary]>=3.2,<4
++pydantic-settings>=2.6,<3
++firebase-admin>=6.5,<8
++stripe>=11,<15
+Index: backend/supabase/catalog_seed_template.sql
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/supabase/catalog_seed_template.sql b/backend/supabase/catalog_seed_template.sql
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/supabase/catalog_seed_template.sql	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,13 @@
++-- Replace placeholders with authoritative server-side catalog and approved seller mapping.
++-- Amounts are integer minor units: for KES, 100 minor units = Ksh 1.00.
++-- Never copy a client-supplied price into this table without an admin/catalog validation step.
++
++-- insert into public.products (id, name, seller_uid, unit_amount_minor, currency, active)
++-- values ('<APP_PRODUCT_ID>', '<PRODUCT_NAME>', '<SELLER_FIREBASE_UID>', <PRICE_MINOR>, 'kes', true);
++
++-- Add the seller account only after provider onboarding and verification.
++-- Set payouts_enabled only from a verified account.updated event (or a controlled admin verification process).
++-- Set payout_schedule='daily' only after confirming that the provider account is actually configured for daily automatic payouts.
++-- insert into public.seller_accounts
++--   (seller_uid, provider, provider_account_id, country, currency, payouts_enabled, payout_schedule)
++-- values ('<SELLER_FIREBASE_UID>', 'stripe', '<CONNECTED_ACCOUNT_ID>', 'KE', 'kes', false, 'manual');
+Index: backend/supabase/migrations/202612240001_initial_payments.sql
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/supabase/migrations/202612240001_initial_payments.sql b/backend/supabase/migrations/202612240001_initial_payments.sql
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/supabase/migrations/202612240001_initial_payments.sql	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,116 @@
++-- Hotel financial schema. Apply through Supabase SQL editor or Supabase CLI.
++-- Client-facing access is intentionally denied; Render FastAPI uses a server-side DB credential.
++create extension if not exists pgcrypto;
++
++create table if not exists public.products (
++  id text primary key,
++  name text not null,
++  seller_uid text not null,
++  unit_amount_minor bigint not null check (unit_amount_minor > 0),
++  currency char(3) not null,
++  active boolean not null default true
++);
++create index if not exists ix_products_seller on public.products(seller_uid);
++
++create table if not exists public.seller_accounts (
++  seller_uid text primary key,
++  provider text not null,
++  provider_account_id text not null unique,
++  country char(2) not null,
++  currency char(3) not null,
++  payouts_enabled boolean not null default false,
++  payout_schedule text not null default 'manual' check (payout_schedule in ('daily','weekly','monthly','manual'))
++);
++
++create table if not exists public.orders (
++  id uuid primary key default gen_random_uuid(),
++  customer_uid text not null,
++  seller_uid text not null,
++  idempotency_key varchar(128) not null,
++  request_fingerprint varchar(64) not null,
++  amount_minor bigint not null check (amount_minor > 0),
++  currency char(3) not null,
++  order_status varchar(32) not null default 'PENDING_PAYMENT',
++  payment_status varchar(32) not null default 'CREATED',
++  provider varchar(32) not null,
++  provider_payment_id varchar(128) unique,
++  created_at timestamptz not null default now(),
++  completed_at timestamptz,
++  constraint uq_order_customer_idempotency unique(customer_uid, idempotency_key)
++);
++create index if not exists ix_orders_customer on public.orders(customer_uid);
++create index if not exists ix_orders_seller_status on public.orders(seller_uid, order_status);
++
++create table if not exists public.order_items (
++  id uuid primary key default gen_random_uuid(),
++  order_id uuid not null references public.orders(id) on delete cascade,
++  product_id text not null,
++  product_name text not null,
++  quantity integer not null check (quantity between 1 and 50),
++  unit_amount_minor bigint not null check (unit_amount_minor > 0),
++  line_amount_minor bigint not null check (line_amount_minor > 0)
++);
++create index if not exists ix_order_items_order on public.order_items(order_id);
++
++create table if not exists public.seller_ledger_entries (
++  id uuid primary key default gen_random_uuid(),
++  order_id uuid not null references public.orders(id),
++  seller_uid text not null,
++  entry_type varchar(32) not null,
++  gross_amount_minor bigint not null,
++  commission_amount_minor bigint not null default 0,
++  net_amount_minor bigint not null,
++  currency char(3) not null,
++  transfer_status varchar(32) not null default 'ELIGIBLE',
++  provider_transfer_id varchar(128) unique,
++  created_at timestamptz not null default now(),
++  constraint uq_ledger_order_type unique(order_id, entry_type)
++);
++create index if not exists ix_ledger_seller on public.seller_ledger_entries(seller_uid);
++
++create table if not exists public.outbox_events (
++  id uuid primary key default gen_random_uuid(),
++  aggregate_id varchar(128) not null,
++  event_type varchar(64) not null,
++  payload jsonb not null,
++  status varchar(16) not null default 'PENDING',
++  attempts integer not null default 0,
++  locked_at timestamptz,
++  available_at timestamptz,
++  last_error text,
++  created_at timestamptz not null default now()
++);
++create index if not exists ix_outbox_status on public.outbox_events(status, created_at);
++
++create table if not exists public.provider_events (
++  id varchar(128) primary key,
++  event_type varchar(128) not null,
++  processed_at timestamptz not null default now()
++);
++
++create table if not exists public.payouts (
++  id uuid primary key default gen_random_uuid(),
++  seller_uid text not null,
++  provider_payout_id varchar(128) not null unique,
++  amount_minor bigint not null,
++  currency char(3) not null,
++  status varchar(32) not null,
++  arrival_date timestamptz,
++  created_at timestamptz not null default now()
++);
++create index if not exists ix_payouts_seller on public.payouts(seller_uid, created_at desc);
++
++-- Backend-only financial data: no anon/authenticated client writes or reads.
++-- Render connects using a server-side database credential. Do not expose service_role keys in the APK.
++alter table public.products enable row level security;
++alter table public.seller_accounts enable row level security;
++alter table public.orders enable row level security;
++alter table public.order_items enable row level security;
++alter table public.seller_ledger_entries enable row level security;
++alter table public.outbox_events enable row level security;
++alter table public.provider_events enable row level security;
++alter table public.payouts enable row level security;
++
++revoke all on public.products, public.seller_accounts, public.orders, public.order_items,
++  public.seller_ledger_entries, public.outbox_events, public.provider_events, public.payouts
++  from anon, authenticated;
+Index: backend/tests/test_money_policy.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/backend/tests/test_money_policy.py b/backend/tests/test_money_policy.py
+new file mode 100644
+--- /dev/null	(revision e645ab643f584f571d1825191b825ab0739eb27b)
++++ b/backend/tests/test_money_policy.py	(revision e645ab643f584f571d1825191b825ab0739eb27b)
+@@ -0,0 +1,23 @@
++import pytest
++from app.money import calculate_commission
++
++
++def test_zero_commission_is_explicit_and_keeps_full_seller_amount():
++    amount = 125_099
++    commission = calculate_commission(amount, 0)
++    assert commission == 0
++    assert amount - commission == amount
++
++
++def test_basis_point_commission_uses_integer_minor_units():
++    assert calculate_commission(10_000, 750) == 750
++
++
++def test_full_commission_is_valid_but_leaves_no_seller_payout():
++    assert calculate_commission(1_000, 10_000) == 1_000
++
++
++@pytest.mark.parametrize("amount,bps", [(0, 0), (-1, 10), (100, -1), (100, 10_001)])
++def test_invalid_commission_inputs_are_rejected(amount, bps):
++    with pytest.raises(ValueError):
++        calculate_commission(amount, bps)
+Index: app/schemas/com.example.hotel.data.local.HotelOfflineDatabase/1.json
+===================================================================
+diff --git a/app/schemas/com.example.hotel.data.local.HotelOfflineDatabase/1.json b/app/schemas/com.example.hotel.data.local.HotelOfflineDatabase/1.json
+deleted file mode 100644
+--- a/app/schemas/com.example.hotel.data.local.HotelOfflineDatabase/1.json	(revision 8853c74a0fd3f6d5d41dd42d987f0d1e3bf8473b)
++++ /dev/null	(revision 8853c74a0fd3f6d5d41dd42d987f0d1e3bf8473b)
+@@ -1,95 +0,0 @@
+-{
+-  "formatVersion": 1,
+-  "database": {
+-    "version": 1,
+-    "identityHash": "3ba17fd8485285af2da391da12d0867c",
+-    "entities": [
+-      {
+-        "tableName": "burger_cache",
+-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, `price` REAL NOT NULL, `description` TEXT NOT NULL, `imageUrl` TEXT, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+-        "fields": [
+-          {
+-            "fieldPath": "id",
+-            "columnName": "id",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "name",
+-            "columnName": "name",
+-            "affinity": "TEXT",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "price",
+-            "columnName": "price",
+-            "affinity": "REAL",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "description",
+-            "columnName": "description",
+-            "affinity": "TEXT",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "imageUrl",
+-            "columnName": "imageUrl",
+-            "affinity": "TEXT"
+-          },
+-          {
+-            "fieldPath": "cachedAt",
+-            "columnName": "cachedAt",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          }
+-        ],
+-        "primaryKey": {
+-          "autoGenerate": false,
+-          "columnNames": [
+-            "id"
+-          ]
+-        }
+-      },
+-      {
+-        "tableName": "api_quota_state",
+-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `quotaDateUtc` TEXT NOT NULL, `requestsUsed` INTEGER NOT NULL, `lastSuccessfulSync` INTEGER, PRIMARY KEY(`id`))",
+-        "fields": [
+-          {
+-            "fieldPath": "id",
+-            "columnName": "id",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "quotaDateUtc",
+-            "columnName": "quotaDateUtc",
+-            "affinity": "TEXT",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "requestsUsed",
+-            "columnName": "requestsUsed",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "lastSuccessfulSync",
+-            "columnName": "lastSuccessfulSync",
+-            "affinity": "INTEGER"
+-          }
+-        ],
+-        "primaryKey": {
+-          "autoGenerate": false,
+-          "columnNames": [
+-            "id"
+-          ]
+-        }
+-      }
+-    ],
+-    "setupQueries": [
+-      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3ba17fd8485285af2da391da12d0867c')"
+-    ]
+-  }
+-}
+\ No newline at end of file
+Index: app/schemas/interfaces.CartDatabase/1.json
+===================================================================
+diff --git a/app/schemas/interfaces.CartDatabase/1.json b/app/schemas/interfaces.CartDatabase/1.json
+deleted file mode 100644
+--- a/app/schemas/interfaces.CartDatabase/1.json	(revision 8853c74a0fd3f6d5d41dd42d987f0d1e3bf8473b)
++++ /dev/null	(revision 8853c74a0fd3f6d5d41dd42d987f0d1e3bf8473b)
+@@ -1,54 +0,0 @@
+-{
+-  "formatVersion": 1,
+-  "database": {
+-    "version": 1,
+-    "identityHash": "b6996dd8cbfa328068a7584ee273aeb4",
+-    "entities": [
+-      {
+-        "tableName": "cart_items",
+-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`productId` INTEGER NOT NULL, `name` TEXT NOT NULL, `price` REAL NOT NULL, `imageUrl` TEXT, `quantity` INTEGER NOT NULL, PRIMARY KEY(`productId`))",
+-        "fields": [
+-          {
+-            "fieldPath": "productId",
+-            "columnName": "productId",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "name",
+-            "columnName": "name",
+-            "affinity": "TEXT",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "price",
+-            "columnName": "price",
+-            "affinity": "REAL",
+-            "notNull": true
+-          },
+-          {
+-            "fieldPath": "imageUrl",
+-            "columnName": "imageUrl",
+-            "affinity": "TEXT"
+-          },
+-          {
+-            "fieldPath": "quantity",
+-            "columnName": "quantity",
+-            "affinity": "INTEGER",
+-            "notNull": true
+-          }
+-        ],
+-        "primaryKey": {
+-          "autoGenerate": false,
+-          "columnNames": [
+-            "productId"
+-          ]
+-        }
+-      }
+-    ],
+-    "setupQueries": [
+-      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b6996dd8cbfa328068a7584ee273aeb4')"
+-    ]
+-  }
+-}
+\ No newline at end of file

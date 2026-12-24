@@ -45,7 +45,7 @@ class PayoutResponse(BaseModel):
     currency: str
     status: str
 
-
+# error response
 class ErrorResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
     detail: str
