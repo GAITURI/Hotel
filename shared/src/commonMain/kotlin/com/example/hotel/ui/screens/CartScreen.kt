@@ -55,7 +55,9 @@ import com.example.hotel.ui.components.PrimaryButton
 import com.example.hotel.ui.components.QuantityStepper
 import com.example.hotel.ui.theme.HotelColors
 import org.jetbrains.compose.resources.painterResource
-
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.hotel.domain.Burger
+import com.example.hotel.ui.theme.HotelTheme
 @Composable
 fun CartScreen(
     items: List<CartItem>,
@@ -267,5 +269,95 @@ private fun CartRow(item: CartItem, editable: Boolean, showPrice: Boolean, onSet
             }
             if (editable) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Remove ${item.burger.name}", tint = HotelColors.Muted) }
         }
+    }
+}
+
+
+@Preview(showBackground = true, name = "Empty Cart")
+@Composable
+fun CartScreenEmptyPreview() {
+    HotelTheme {
+        CartScreen(
+            items = emptyList(),
+            checkout = CheckoutUiState(),
+            customerEmail = "user@example.com",
+            stripeAvailable = true,
+            onSetQuantity = { _, _ -> },
+            onRemove = { _ -> },
+            onSelectPaymentMethod = {},
+            onMpesaPhoneChange = {},
+            onPlaceOrder = {},
+            onCheckPaymentStatus = {},
+            onBrowseMenu = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Cart with Items")
+@Composable
+fun CartScreenContentPreview() {
+    val mockItems = listOf(
+        CartItem(
+            burger = Burger(id = 1, name = "Cheese Burger", price = 850.0, imageUrl = "", description = ""),
+            quantity = 2
+        ),
+        CartItem(
+            burger = Burger(id = 2, name = "Veggie Delight", price = 700.0, imageUrl = "", description = ""),
+            quantity = 1
+        )
+    )
+
+    HotelTheme {
+        CartScreen(
+            items = mockItems,
+            checkout = CheckoutUiState(
+                selectedMethod = PaymentMethod.MPESA,
+                mpesaPhone = "0712345678"
+            ),
+            customerEmail = "customer@hotel.com",
+            stripeAvailable = true,
+            onSetQuantity = { _, _ -> },
+            onRemove = { _ -> },
+            onSelectPaymentMethod = {},
+            onMpesaPhoneChange = {},
+            onPlaceOrder = {},
+            onCheckPaymentStatus = {},
+            onBrowseMenu = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Payment Pending State")
+@Composable
+fun CartScreenPaymentPendingPreview() {
+    HotelTheme {
+        CartScreen(
+            items = listOf(
+                CartItem(Burger(1, "Cheese Burger", 850.0, "", ""), 1)
+            ),
+            checkout = CheckoutUiState(
+                // Mocking a payment session
+                paymentSession = com.example
+                    .hotel
+                    .domain
+                    .PaymentSession(
+                        id = "ref_123",
+                        amountMinor = 85000,
+                        currency = "KES",
+                        provider = "mpesa",
+                        paymentStatus = "PENDING"
+                    ),
+                checkingPayment = true
+            ),
+            customerEmail = "user@example.com",
+            stripeAvailable = false,
+            onSetQuantity = { _, _ -> },
+            onRemove = { _ -> },
+            onSelectPaymentMethod = {},
+            onMpesaPhoneChange = {},
+            onPlaceOrder = {},
+            onCheckPaymentStatus = {},
+            onBrowseMenu = {}
+        )
     }
 }
