@@ -326,38 +326,3 @@ fun CartScreenContentPreview() {
         )
     }
 }
-
-@Preview(showBackground = true, name = "Payment Pending State")
-@Composable
-fun CartScreenPaymentPendingPreview() {
-    HotelTheme {
-        CartScreen(
-            items = listOf(
-                CartItem(Burger(1, "Cheese Burger", 850.0, "", ""), 1)
-            ),
-            checkout = CheckoutUiState(
-                // Mocking a payment session
-                paymentSession = com.example
-                    .hotel
-                    .domain
-                    .PaymentSession(
-                        id = "ref_123",
-                        amountMinor = 85000,
-                        currency = "KES",
-                        provider = "mpesa",
-                        paymentStatus = "PENDING"
-                    ),
-                checkingPayment = true
-            ),
-            customerEmail = "user@example.com",
-            stripeAvailable = false,
-            onSetQuantity = { _, _ -> },
-            onRemove = { _ -> },
-            onSelectPaymentMethod = {},
-            onMpesaPhoneChange = {},
-            onPlaceOrder = {},
-            onCheckPaymentStatus = {},
-            onBrowseMenu = {}
-        )
-    }
-}

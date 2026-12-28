@@ -16,7 +16,13 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val rapidApiKey: String = localProps.getProperty("RAPIDAPI_KEY") ?: System.getenv("RAPIDAPI_KEY") ?: ""
-
+val stripePublishableKey: String =
+    localProps.getProperty("STRIPE_PUBLISHABLE_KEY")
+        ?: System.getenv("STRIPE_PUBLISHABLE_KEY")
+        ?: ""
+val PAYMENTS_API_BASE_URL: String =localProps.getProperty("PAYMENTS_API_BASE_URL")
+    ?:System.getenv("PAYMENTS_API_BASE_URL")
+    ?:""
 android {
     namespace = "com.example.hotel"
     compileSdk = 35
@@ -32,6 +38,13 @@ android {
 
         buildConfigField("String", "RAPIDAPI_KEY", "\"$rapidApiKey\"")
         buildConfigField("String", "RAPIDAPI_HOST", "\"burgers-hub.p.rapidapi.com\"")
+        buildConfigField(
+            "String",
+            "STRIPE_PUBLISHABLE_KEY",
+            "\"$stripePublishableKey\""
+        )
+        buildConfigField("String", "PAYMENTS_API_BASE_URL",
+            "\"$PAYMENTS_API_BASE_URL\"")
     }
 
     buildTypes {
@@ -76,6 +89,9 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.play.services.base)
     implementation(libs.kotlinx.coroutines.play.services)
+
+    //stripe
+    implementation(libs.stripe.android)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
