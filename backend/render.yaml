@@ -23,6 +23,14 @@ services:
         sync: false
       - key: PLATFORM_COMMISSION_BPS
         sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_ENABLED
+        value: "true"
+      - key: PAYSTACK_BASE_URL
+        value: "https://api.paystack.co"
+      - key: PAYSTACK_WEBHOOK_SECRET
+        sync: false
 
   - type: worker
     name: hotel-payments-outbox-worker
