@@ -1,68 +1,62 @@
-"""Scheduled reconciliation for stale payments and provider payouts."""
+"""Daily reconciliation for provider payment references and delayed transfers."""
 from datetime import datetime, timedelta, timezone
 from .config import settings
 from .database import _SessionLocal
-from .models import Order, Payout, SellerAccount, OutboxEvent
-from .provider import provider_or_503
+from .models import Order, Payout, SellerAccount, OutboxEvent, LedgerEntry
+from .provider import get_provider
 
 
 def reconcile() -> dict[str, int]:
-    if _SessionLocal is None or not settings.stripe_ready:
+    if _SessionLocal is None or not settings.payments_enabled:
         return {"payments_checked": 0, "payouts_checked": 0}
-    db = _SessionLocal()
-    payments_checked = payouts_checked = 0
+    db = _SessionLocal(); payments_checked = payouts_checked = 0
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
-        stale_orders = db.query(Order).filter(
-            Order.provider == "stripe",
-            Order.provider_payment_id.is_not(None),
-            Order.created_at <= cutoff,
-            Order.order_status == "PENDING_PAYMENT",
-            Order.payment_status.notin_(["SUCCEEDED", "CANCELED"]),
-        ).limit(500).all()
-        provider = provider_or_503()
-        for order in stale_orders:
+        stale = db.query(Order).filter(Order.provider_payment_id.is_not(None), Order.created_at <= cutoff,
+                                       Order.order_status == "PENDING_PAYMENT", Order.payment_status.notin_(["SUCCEEDED", "CANCELED", "FAILED"])).limit(500).all()
+        for order in stale:
             try:
-                intent = provider.retrieve_payment_intent(order.provider_payment_id)
-                current = db.query(Order).filter(Order.id == order.id).with_for_update().one()
-                if current.payment_status != "SUCCEEDED":
+                if order.provider == "paystack" and settings.paystack_ready:
+                    data = get_provider("paystack").verify_transaction(order.provider_payment_id)
+                    if int(data.get("amount", -1)) != order.amount_minor or str(data.get("currency", "")).lower() != order.currency.lower():
+                        raise RuntimeError("Payment amount/currency mismatch")
+                    status = str(data.get("status", "")).lower()
+                    current = db.query(Order).filter_by(id=order.id).with_for_update().one()
+                    if status == "success":
+                        current.payment_status = "SUCCEEDED"; current.order_status = "PAID"
+                        db.add(OutboxEvent(aggregate_id=str(current.id), event_type="ORDER_STATUS_SYNC", payload={"order_id": str(current.id)}))
+                    elif status in {"failed", "abandoned"}: current.payment_status = "FAILED"
+                    else: current.payment_status = "PROCESSING"
+                elif order.provider == "stripe" and settings.stripe_ready:
+                    intent = get_provider("stripe").retrieve_payment_intent(order.provider_payment_id)
+                    current = db.query(Order).filter_by(id=order.id).with_for_update().one()
                     if intent.status == "succeeded":
-                        current.payment_status = "SUCCEEDED"
-                        if current.order_status == "PENDING_PAYMENT":
-                            current.order_status = "PAID"
-                        db.add(OutboxEvent(
-                            aggregate_id=str(current.id), event_type="ORDER_STATUS_SYNC",
-                            payload={"order_id": str(current.id)},
-                        ))
-                    elif intent.status == "processing":
-                        current.payment_status = "PROCESSING"
-                    elif intent.status == "requires_payment_method":
-                        current.payment_status = "REQUIRES_PAYMENT_METHOD"
-                    elif intent.status == "canceled":
-                        current.payment_status = "CANCELED"
-                    db.commit()
-                payments_checked += 1
+                        current.payment_status = "SUCCEEDED"; current.order_status = "PAID"
+                        db.add(OutboxEvent(aggregate_id=str(current.id), event_type="ORDER_STATUS_SYNC", payload={"order_id": str(current.id)}))
+                    else: current.payment_status = str(intent.status).upper()
+                else:
+                    continue
+                db.commit(); payments_checked += 1
             except Exception:
-                db.rollback()
-                continue
+                db.rollback(); continue
 
-        pending_payouts = db.query(Payout).filter(Payout.status.in_(["PENDING", "IN_TRANSIT"])).limit(500).all()
-        for payout in pending_payouts:
-            seller = db.query(SellerAccount).filter_by(seller_uid=payout.seller_uid).one_or_none()
-            if seller is None:
-                continue
+        pending = db.query(Payout).filter(Payout.status.in_(["TRANSFER_PENDING", "PENDING", "OTP_REQUIRED", "IN_TRANSIT"])).limit(500).all()
+        for payout in pending:
             try:
-                current = provider.retrieve_payout(payout.provider_payout_id, seller.provider_account_id)
-                payout_row = db.query(Payout).filter_by(provider_payout_id=payout.provider_payout_id).with_for_update().one()
-                payout_row.status = str(current.status).upper()
-                arrival_date = current.get("arrival_date")
-                if arrival_date:
-                    payout_row.arrival_date = datetime.fromtimestamp(int(arrival_date), tz=timezone.utc)
-                db.commit()
-                payouts_checked += 1
+                ledger = db.query(LedgerEntry).filter_by(provider_transfer_id=payout.provider_payout_id).one_or_none()
+                if ledger is None: continue
+                order = db.query(Order).filter_by(id=ledger.order_id).one()
+                if order.provider == "paystack" and settings.paystack_ready:
+                    data = get_provider("paystack").verify_transfer(payout.provider_payout_id)
+                    status = str(data.get("status", "pending")).upper()
+                    mapped = "TRANSFERRED" if status in {"SUCCESS", "SUCCEEDED"} else ("TRANSFER_FAILED" if status in {"FAILED", "REVERSED"} else ("OTP_REQUIRED" if status == "OTP" else "TRANSFER_PENDING"))
+                    ledger.transfer_status = mapped; payout.status = mapped
+                elif order.provider == "stripe" and settings.stripe_ready:
+                    # Stripe Transfer creation is synchronous; connected-account bank payouts are separate events.
+                    continue
+                db.commit(); payouts_checked += 1
             except Exception:
-                db.rollback()
-                continue
+                db.rollback(); continue
         return {"payments_checked": payments_checked, "payouts_checked": payouts_checked}
     finally:
         db.close()

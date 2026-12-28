@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.hotel.domain.AppDependencies
+import com.example.hotel.domain.PaymentSheetOutcome
 import com.example.hotel.domain.totalQuantity
 import com.example.hotel.platform.PlatformBackHandler
 import com.example.hotel.presentation.AuthViewModel
@@ -40,15 +41,19 @@ import kotlinx.coroutines.launch
 
 private enum class AuthRoute { Login, Signup }
 
-/** Single entry point for every platform. Android: called from MainActivity.setContent. */
 @Composable
-fun HotelApp(deps: AppDependencies) {
+fun HotelApp(
+    deps: AppDependencies,
+    stripeAvailable: Boolean,
+    paymentSheetPresenter: (String, (PaymentSheetOutcome, String?) -> Unit) -> Unit,
+    openExternalCheckout: (String) -> Unit,
+) {
     HotelTheme {
         val authVm: AuthViewModel = viewModel { AuthViewModel(deps.auth, deps.connectivity, deps.cart) }
         val signedIn by authVm.signedIn.collectAsState()
         val authState by authVm.ui.collectAsState()
-
         val snackbar = remember { SnackbarHostState() }
+
         LaunchedEffect(authState.error, authState.info) {
             val msg = authState.error ?: authState.info
             if (msg != null) { snackbar.showSnackbar(msg); authVm.messageShown() }
@@ -77,16 +82,22 @@ fun HotelApp(deps: AppDependencies) {
                 }
             }
         } else {
-            MainShell(deps, authVm, snackbar)
+            MainShell(deps, authVm, snackbar, stripeAvailable, paymentSheetPresenter, openExternalCheckout)
         }
     }
 }
 
 @Composable
-private fun MainShell(deps: AppDependencies, authVm: AuthViewModel, snackbar: SnackbarHostState) {
+private fun MainShell(
+    deps: AppDependencies,
+    authVm: AuthViewModel,
+    snackbar: SnackbarHostState,
+    stripeAvailable: Boolean,
+    paymentSheetPresenter: (String, (PaymentSheetOutcome, String?) -> Unit) -> Unit,
+    openExternalCheckout: (String) -> Unit,
+) {
     val menuVm: MenuViewModel = viewModel { MenuViewModel(deps.burgers, deps.cart) }
-    val cartVm: CartViewModel = viewModel { CartViewModel(deps.cart, deps.orders, deps.auth, deps.connectivity) }
-
+    val cartVm: CartViewModel = viewModel { CartViewModel(deps.cart, deps.checkout, deps.connectivity) }
     val menu by menuVm.ui.collectAsState()
     val cartItems by cartVm.items.collectAsState()
     val checkout by cartVm.ui.collectAsState()
@@ -96,6 +107,24 @@ private fun MainShell(deps: AppDependencies, authVm: AuthViewModel, snackbar: Sn
 
     LaunchedEffect(checkout.error) {
         checkout.error?.let { snackbar.showSnackbar(it); cartVm.errorShown() }
+    }
+
+    LaunchedEffect(checkout.paymentSession?.orderId, checkout.paymentLaunchId) {
+        val session = checkout.paymentSession
+        if (session != null && checkout.paymentLaunchId >= 0) {
+            when {
+                session.provider == "stripe" && !session.paymentIntentClientSecret.isNullOrBlank() -> {
+                    cartVm.paymentSheetLaunchStarted()
+                    paymentSheetPresenter(session.paymentIntentClientSecret) { outcome, message ->
+                        cartVm.onPaymentSheetResult(outcome, message)
+                    }
+                }
+                session.provider == "paystack" && !session.checkoutUrl.isNullOrBlank() -> {
+                    cartVm.externalCheckoutLaunched()
+                    openExternalCheckout(session.checkoutUrl)
+                }
+            }
+        }
     }
 
     val placed = checkout.placedOrderNumber
@@ -108,12 +137,10 @@ private fun MainShell(deps: AppDependencies, authVm: AuthViewModel, snackbar: Sn
 
     Scaffold(
         containerColor = HotelColors.Cream,
-        contentWindowInsets = WindowInsets(0), // each screen applies its own insets
+        contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = { HotelBottomBar(tab, cartItems.totalQuantity()) { tab = it } },
     ) {
-        // Screens draw behind the floating bar and add their own bottom spacing, so the
-        // Scaffold's content padding is intentionally not applied.
         Box(Modifier.fillMaxSize()) {
             when (tab) {
                 MainTab.Home -> HomeScreen(
@@ -132,9 +159,17 @@ private fun MainShell(deps: AppDependencies, authVm: AuthViewModel, snackbar: Sn
                     onSetQuantity = menuVm::setQuantity, onAdd = menuVm::add, onRetry = menuVm::load,
                 )
                 MainTab.Cart -> CartScreen(
-                    items = cartItems, checkout = checkout,
-                    onSetQuantity = cartVm::setQuantity, onRemove = cartVm::remove,
-                    onPlaceOrder = cartVm::placeOrder, onBrowseMenu = { tab = MainTab.Menu },
+                    items = cartItems,
+                    checkout = checkout,
+                    customerEmail = authVm.email.orEmpty(),
+                    stripeAvailable = stripeAvailable,
+                    onSetQuantity = cartVm::setQuantity,
+                    onRemove = cartVm::remove,
+                    onSelectPaymentMethod = cartVm::selectPaymentMethod,
+                    onMpesaPhoneChange = cartVm::updateMpesaPhone,
+                    onPlaceOrder = cartVm::placeOrder,
+                    onCheckPaymentStatus = cartVm::checkPaymentStatus,
+                    onBrowseMenu = { tab = MainTab.Menu },
                 )
                 MainTab.Rewards -> RewardsScreen()
                 MainTab.Profile -> ProfileScreen(authVm.email, onSignOut = authVm::signOut)

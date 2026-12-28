@@ -23,7 +23,7 @@ class Product(Base):
 class SellerAccount(Base):
     __tablename__ = "seller_accounts"
     seller_uid: Mapped[str] = mapped_column(String(128), primary_key=True)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True, nullable=False)
     provider_account_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     country: Mapped[str] = mapped_column(String(2), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
@@ -48,6 +48,8 @@ class Order(Base):
     payment_status: Mapped[str] = mapped_column(String(32), nullable=False, default="CREATED")
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     provider_payment_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    provider_checkout_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider_access_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -1,9 +1,5 @@
 package com.example.hotel.domain
 
-/**
- * Ports implemented per platform. On Android they live in :app and use
- * Retrofit/OkHttp (burgers) and Firebase (auth, orders).
- */
 interface BurgerRepository {
     suspend fun getBurgers(): Result<List<Burger>>
 }
@@ -22,10 +18,51 @@ interface AuthRepository {
     fun signOut()
 }
 
+enum class PaymentMethod(val apiValue: String, val provider: String) {
+    MPESA("mpesa", "paystack"),
+    PAYSTACK_CARD("card", "paystack"),
+    STRIPE_CARD("card", "stripe"),
+}
+
+data class CheckoutSession(
+    val orderId: String,
+    val provider: String,
+    val amountMinor: Long,
+    val currency: String,
+    val paymentIntentClientSecret: String? = null,
+    val checkoutUrl: String? = null,
+    val accessCode: String? = null,
+    val providerReference: String? = null,
+    val paymentStatus: String,
+    val paymentInstruction: String? = null,
+)
+
+data class OrderPaymentStatus(
+    val orderId: String,
+    val orderStatus: String,
+    val paymentStatus: String,
+    val amountMinor: Long? = null,
+    val currency: String? = null,
+)
+
+interface CheckoutRepository {
+    suspend fun createCheckoutSession(
+        items: List<CartItem>,
+        customerEmail: String,
+        paymentMethod: PaymentMethod,
+        phoneNumber: String?,
+    ): Result<CheckoutSession>
+    suspend fun getOrderPaymentStatus(orderId: String): Result<OrderPaymentStatus>
+    suspend fun recoverPendingCheckout(): Result<CheckoutSession?>
+    fun clearPendingCheckoutKey()
+}
+
+@Deprecated("Do not create orders directly from Android; use CheckoutRepository.")
 interface OrderRepository {
-    /** Persists the order and returns the human-readable order number. */
     suspend fun placeOrder(userId: String, items: List<CartItem>, total: Double): Result<String>
 }
+
+enum class PaymentSheetOutcome { Completed, Canceled, Failed }
 
 fun interface ConnectivityChecker {
     fun isOnline(): Boolean
@@ -34,7 +71,7 @@ fun interface ConnectivityChecker {
 class AppDependencies(
     val burgers: BurgerRepository,
     val auth: AuthRepository,
-    val orders: OrderRepository,
+    val checkout: CheckoutRepository,
     val connectivity: ConnectivityChecker,
     val cart: Cart = Cart(),
 )
